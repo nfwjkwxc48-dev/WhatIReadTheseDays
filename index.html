@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>智能书斋 - 修复增强版</title>
+    <style>
+        :root { --primary: #2563eb; --bg: #f8fafc; }
+        body { font-family: "PingFang SC", sans-serif; background: var(--bg); margin: 0; display: flex; height: 100vh; overflow: hidden; }
+        
+        /* 左侧搜索 */
+        .sidebar { width: 340px; background: white; padding: 25px; border-right: 1px solid #e2e8f0; display: flex; flex-direction: column; }
+        .search-input { width: 100%; padding: 12px; border: 2px solid var(--primary); border-radius: 8px; outline: none; box-sizing: border-box; }
+        #resultsPop { 
+            background: white; border: 1px solid #ddd; border-radius: 8px; 
+            margin-top: 5px; max-height: 400px; overflow-y: auto; display: none;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.1);
+        }
+        .res-item { display: flex; padding: 10px; border-bottom: 1px solid #eee; cursor: pointer; align-items: center; }
+        .res-item:hover { background: #f0f7ff; }
+        .res-item img { width: 40px; height: 56px; margin-right: 12px; }
+
+        /* 右侧内容 */
+        .main { flex: 1; padding: 30px; overflow-y: auto; }
+        .shelf-row { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 30px; }
+        .card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        
+        /* 列表编辑区 */
+        .edit-area { min-height: 100px; }
+        .line { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px dotted #eee; }
+        .check { width: 18px; height: 18px; border: 1px solid #ccc; cursor: pointer; }
+        .text { flex: 1; outline: none; font-size: 14px; }
+
+        /* 完读档案表格 */
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        td { padding: 12px; border-bottom: 1px solid #f0f0f0; vertical-align: middle; font-size: 14px; }
+        .archive-img { width: 35px; height: 50px; border-radius: 3px; margin-right: 10px; }
+        .edit-field { border: none; background: transparent; width: 100%; color: #666; font-size: 13px; outline: none; }
+    </style>
+</head>
+<body>
+
+<div class="sidebar">
+    <h3>🔍 搜索并归档</h3>
+    <input type="text" id="sInp" placeholder="搜索 书名+作者..." oninput="search()">
+    <div id="resultsPop"></div>
+    <div style="margin-top: 20px; font-size: 12px; color: #999;">点击搜索结果，书籍将自动出现在右侧“完读档案”中。</div>
+</div>
+
+<div class="main">
+    <div class="shelf-row">
+        <div class="card">
+            <h3>⏳ 想读 (回车换行)</h3>
+            <div id="toReadBox" class="edit-area"></div>
+        </div>
+        <div class="card">
+            <h3>📖 在读 (回车换行)</h3>
+            <div id="readingBox" class="edit-area"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>📅 完读档案 (自动归档区)</h3>
+        <table>
+            <tbody id="archiveBox"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    // 数据结构
+    let db = JSON.parse(localStorage.getItem('BookDB_Final')) || {
+        toRead: [""],
+        reading: [""],
+        archive: []
+    };
+
+    let timer;
+
+    // 搜索逻辑
+    async function search() {
+        const q = document.getElementById('sInp').value;
+        const pop = document.getElementById('resultsPop');
+        if (!q.trim()) { pop.style.display = 'none'; return; }
+
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+            const res = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=5`);
+            const data = await res.json();
+            pop.innerHTML = '';
+            if (!data.items) return;
+            pop.style.display = 'block';
+
+            data.items.forEach(item => {
+                const info = item.volumeInfo;
+                const title = info.title;
+                const author = info.authors ? info.authors[0] : "佚名";
+                const img = info.imageLinks ? info.imageLinks.thumbnail : 'https://via.placeholder.com/40x56';
+                
+                const d = document.createElement('div');
+                d.className = 'res-item';
+                // 关键点：点击执行归档
+                d.onclick = () => {
+                    const now = new Date();
+                    const dateStr = `${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()}`;
+                    
+                    // 1. 数据插入
+                    db.archive.unshift({
+                        title: title,
+                        author: author,
+                        cover: img.replace('http:', 'https:'),
+                        date: dateStr,
+                        cycle: "阅读周期：点击编辑"
+                    });
+                    
+                    // 2. 隐藏搜索框并清空
+                    pop.style.display = 'none';
+                    document.getElementById('sInp').value = '';
+                    
+                    // 3. 强制保存并刷新
+                    saveAndRender();
+                    alert('已成功归档到下方！');
+                };
+                d.innerHTML = `<img src="${img}"><div><b>${title}</b><br><small>${author}</small></div>`;
+                pop.appendChild(d);
+            });
+        }, 500);
+    }
+
+    // 渲染函数
+    function saveAndRender() {
+        localStorage.setItem('BookDB_Final', JSON.stringify(db));
+
+        // 1. 渲染完读
+        const ab = document.getElementById('archiveBox');
+        ab.innerHTML = db.archive.map((b, i) => `
+            <tr>
+                <td width="100"><input class="edit-field" value="${b.date}" onchange="db.archive[${i}].date=this.value;saveOnly()"></td>
+                <td>
+                    <div style="display:flex; align-items:center;">
+                        <img src="${b.cover}" class="archive-img">
+                        <div style="flex:1">
+                            <b>${b.title}</b><br>
+                            <small>${b.author}</small><br>
+                            <input class="edit-field" style="font-style:italic" value="${b.cycle}" onchange="db.archive[${i}].cycle=this.value;saveOnly()">
+                        </div>
+                        <button onclick="del(${i})" style="color:red; border:none; background:none; cursor:pointer;">✕</button>
+                    </div>
+                </td>
+            </tr>
+        `).join('');
+
+        // 2. 渲染想读和在读
+        renderList('toReadBox', 'toRead');
+        renderList('readingBox', 'reading');
+    }
+
+    function renderList(id, key) {
+        const box = document.getElementById(id);
+        box.innerHTML = db[key].map((t, i) => `
+            <div class="line">
+                <div class="check" onclick="removeLine('${key}', ${i})"></div>
+                <div class="text" contenteditable="true" 
+                     oninput="db.${key}[${i}]=this.innerText;saveOnly()"
+                     onkeydown="handleKey(event, '${key}', ${i})">${t}</div>
+            </div>
+        `).join('');
+    }
+
+    function handleKey(e, key, i) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            db[key].splice(i + 1, 0, "");
+            saveAndRender();
+            // 聚焦新行
+            setTimeout(() => {
+                const lines = document.querySelectorAll(`#${key}Box .text`);
+                lines[i+1].focus();
+            }, 10);
+        }
+    }
+
+    function removeLine(key, i) {
+        db[key].splice(i, 1);
+        if(db[key].length === 0) db[key] = [""];
+        saveAndRender();
+    }
+
+    function del(i) {
+        if(confirm('删除此档案？')) { db.archive.splice(i, 1); saveAndRender(); }
+    }
+
+    function saveOnly() { localStorage.setItem('BookDB_Final', JSON.stringify(db)); }
+
+    // 初始化
+    saveAndRender();
+</script>
+</body>
+</html>
